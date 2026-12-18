@@ -8,6 +8,8 @@
   <meta name="format-detection" content="telephone=no" />
   <meta name="theme-color" content="#050510" />
   <title>✦ 幻彩烟花 · 3D 碎钻星河圣诞树 ✦</title>
+  <link rel="preconnect" href="https://registry.npmmirror.com" crossorigin />
+  <link rel="modulepreload" href="https://registry.npmmirror.com/three/0.160.0/files/build/three.module.min.js" crossorigin />
   <style>
     :root {
       --safe-top: env(safe-area-inset-top, 0px);
@@ -564,20 +566,35 @@
 
     async function loadThreeModule() {
       const cdns = [
+        'https://registry.npmmirror.com/three/0.160.0/files/build/three.module.min.js',
+        'https://fastly.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js',
         'https://cdn.staticfile.net/three.js/0.160.0/three.module.min.js',
-        'https://registry.npmmirror.com/three/0.160.0/files/build/three.module.js',
-        'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js',
-        'https://fastly.jsdelivr.net/npm/three@0.160.0/build/three.module.js',
-        'https://unpkg.com/three@0.160.0/build/three.module.js'
+        'https://gcore.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js',
+        'https://unpkg.com/three@0.160.0/build/three.module.min.js'
       ];
-      for (const url of cdns) {
-        try {
-          return await import(url);
-        } catch (_e) {
-          // try fallback mirror
-        }
-      }
-      throw new Error('Three.js 资源加载失败，请检查网络连接');
+      // Hedged parallel race: starts npmmirror immediately, staggers fallbacks every 600ms so a slow CDN never blocks entry!
+      return await new Promise((resolve, reject) => {
+        let settled = false;
+        let failCount = 0;
+        cdns.forEach((url, idx) => {
+          setTimeout(() => {
+            if (settled) return;
+            import(url)
+              .then((mod) => {
+                if (!settled) {
+                  settled = true;
+                  resolve(mod);
+                }
+              })
+              .catch(() => {
+                failCount++;
+                if (!settled && failCount >= cdns.length) {
+                  reject(new Error('Three.js 资源加载失败，请检查网络连接'));
+                }
+              });
+          }, idx * 600);
+        });
+      });
     }
 
     let THREE;
@@ -1868,17 +1885,25 @@
       });
     }
 
-    for (const src of DEFAULT_PHOTOS) {
-      try {
-        const img = await loadImageSrc(src);
-        addPolaroidFromImage(img);
-      } catch (_e) {
-        // skip broken image
-      }
-    }
-
+    // Hide loader IMMEDIATELY once 3D engine & particles are ready (0ms wait for Polaroids!)
     loaderEl.classList.add('fade-out');
-    setTimeout(() => { loaderEl.style.display = 'none'; }, 650);
+    setTimeout(() => { loaderEl.style.display = 'none'; }, 550);
+
+    // Progressive non-blocking background decoding for all 23 Polaroids so mobile intro starts instantly at 60fps
+    (async () => {
+      for (let i = 0; i < DEFAULT_PHOTOS.length; i++) {
+        try {
+          const img = await loadImageSrc(DEFAULT_PHOTOS[i]);
+          addPolaroidFromImage(img);
+        } catch (_e) {
+          // skip broken image
+        }
+        // Yield every 2 cards so WebGL animation loop never drops frames on mobile
+        if (i % 2 === 1) {
+          await new Promise((r) => setTimeout(r, 16));
+        }
+      }
+    })();
 
     function findFrontMostPolaroidIndex() {
       if (polaroidCards.length === 0) return -1;
